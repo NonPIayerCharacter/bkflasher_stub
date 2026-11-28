@@ -1,18 +1,57 @@
 #include "../hal_generic.h"
 
-void uart_putc(uint8_t b)
+#define AWO_REG(offset) LN882H_REG32(LN882H_SYSC_AWO_BASE + (offset))
+#define CMP_REG(offset) LN882H_REG32(LN882H_SYSC_CMP_BASE + (offset))
+#define UART_REG(offset) LN882H_REG32(LN882H_UART0_BASE + (offset))
+#define EFUSE_REG(offset) LN882H_REG32(LN882H_EFUSE_BASE + (offset))
+
+extern int main(void);
+
+static uint32_t apb0_clock_hz;
+
+static void register_field_write(uint32_t address, uint32_t mask, uint32_t value)
 {
-	while(hal_uart_flag_get(UART0_BASE, USART_FLAG_TXE) == HAL_RESET);
-	hal_uart_send_data(UART0_BASE, b);
+	uint32_t reg = LN882H_REG32(address);
+	LN882H_REG32(address) = (reg & ~mask) | (value & mask);
 }
 
-int8_t uart_getc_timeout(uint8_t* out, uint32_t loops)
+static void gpioa_direction_input(uint32_t pin)
 {
-	while(loops--)
-	{
-		if(hal_uart_flag_get(UART0_BASE, USART_FLAG_RXNE) == HAL_SET)
-		{
-			*out = (uint8_t)hal_uart_recv_data(UART0_BASE);
+	LN882H_REG32(LN882H_GPIOA_BASE + LN882H_GPIOA_DDR) &= ~pin;
+}
+
+static void gpioa_select_uart(uint32_t pin, uint32_t function)
+{
+	uint32_t shift = (pin == (1u << 2)) ? 16u : 24u;
+	uint32_t mask = 0x3fu << shift;
+	uint32_t mux = CMP_REG(LN882H_CMP_FUNC_ISEL0);
+
+	CMP_REG(LN882H_CMP_FUNC_ISEL0) = (mux & ~mask) | ((function & 0x3fu) << shift);
+}
+
+static void gpioa_enable_uart_pin(uint32_t pin)
+{
+	gpioa_direction_input(pin);
+	CMP_REG(LN882H_CMP_FUNC_EN) |= pin;
+}
+
+static void uart_baud_set(uint32_t baud)
+{
+	/* LN882H OVER8 divisor formula used by the vendor HAL. */
+	UART_REG(LN882H_UART_BRR) = apb0_clock_hz / (baud >> 4);
+}
+
+void uart_putc(uint8_t b)
+{
+	while ((UART_REG(LN882H_UART_ISR) & LN882H_UART_ISR_TXE) == 0u) { }
+	UART_REG(LN882H_UART_TDR) = b;
+}
+
+int8_t uart_getc_timeout(uint8_t *out, uint32_t loops)
+{
+	while (loops-- != 0u) {
+		if (UART_REG(LN882H_UART_ISR) & LN882H_UART_ISR_RXNE) {
+			*out = (uint8_t)UART_REG(LN882H_UART_RDR);
 			return 1;
 		}
 	}
@@ -21,149 +60,101 @@ int8_t uart_getc_timeout(uint8_t* out, uint32_t loops)
 
 void uart_set_baud(uint32_t baud)
 {
-	hal_uart_baudrate_set(UART0_BASE, baud);
+	uart_baud_set(baud);
 }
 
 void uart_init(void)
 {
-	hal_gpio_pin_afio_select(GPIOA_BASE, GPIO_PIN_3, UART0_RX);
-	hal_gpio_pin_afio_select(GPIOA_BASE, GPIO_PIN_2, UART0_TX);
-	hal_gpio_pin_afio_en(GPIOA_BASE, GPIO_PIN_2, HAL_ENABLE);
-	hal_gpio_pin_afio_en(GPIOA_BASE, GPIO_PIN_3, HAL_ENABLE);
+	gpioa_select_uart(1u << 3, LN882H_UART0_RX_FUNC);
+	gpioa_select_uart(1u << 2, LN882H_UART0_TX_FUNC);
+	gpioa_enable_uart_pin(1u << 2);
+	gpioa_enable_uart_pin(1u << 3);
 
-	uart_init_t_def uart_init_struct;
-	memset(&uart_init_struct, 0, sizeof(uart_init_struct));
+	CMP_REG(LN882H_CMP_SW_CLKG) |= 1u << 10; /* UART0 peripheral clock gate. */
+	for (volatile uint32_t i = 0; i < 20u; ++i) __asm volatile ("nop");
 
-	uart_init_struct.baudrate = 115200;
-	uart_init_struct.parity = UART_PARITY_NONE;
-	uart_init_struct.stop_bits = UART_STOP_BITS_1;
-	uart_init_struct.word_len = UART_WORD_LEN_8;
-	uart_init_struct.over_sampl = UART_OVER_SAMPL_8;
-
-	hal_uart_init(UART0_BASE, &uart_init_struct);
-	hal_uart_rx_mode_en(UART0_BASE, HAL_ENABLE);
-	hal_uart_tx_mode_en(UART0_BASE, HAL_ENABLE);
-	hal_uart_en(UART0_BASE, HAL_ENABLE);
-
+	/* 8 data bits, no parity, one stop bit, OVER8 sampling. */
+	UART_REG(LN882H_UART_CR1) = 0u;
+	UART_REG(LN882H_UART_CR1) |= 1u << 15;
+	register_field_write(LN882H_UART0_BASE + LN882H_UART_CR2, 3u << 12, 0u);
+	uart_baud_set(115200u);
+	UART_REG(LN882H_UART_CR1) |= 1u << 2;
+	UART_REG(LN882H_UART_CR1) |= 1u << 3;
+	UART_REG(LN882H_UART_CR1) |= 1u;
 	uart_putc(0x06);
 }
 
-void flash_program_page(uint32_t off, const uint8_t* data)
+int crc32_memory(uint32_t addr, uint32_t len, uint32_t *result)
 {
-	uint8_t page_program_buf[4 + FLASH_PAGE_SIZE];
-	page_program_buf[0] = FLASH_PAGE_PROGRAM;
-	page_program_buf[1] = (off >> 16) & 0xff;
-	page_program_buf[2] = (off >> 8) & 0xff;
-	page_program_buf[3] = (off) & 0xff;
-	memcpy(&page_program_buf[4], data, FLASH_PAGE_SIZE);
-	flash_cache_disable();
-	hal_flash_write_enable();
-	hal_qspi_standard_write(page_program_buf, sizeof(page_program_buf));
-	hal_flash_operation_wait();
-	flash_cache_init(0);
-}
-
-int flash_erase_range(uint32_t off, uint32_t len)
-{
-	flash_cache_disable();
-	hal_flash_erase(off, len);
-	flash_cache_init(0);
+	*result = ln_crc32_signle_cal((uint8_t *)addr, len);
 	return 1;
 }
 
-int flash_erase_chip()
+uint16_t crc16_xmodem(const uint8_t *data, uint32_t len)
 {
-	flash_cache_disable();
-	hal_flash_chip_erase();
-	flash_cache_init(0);
-	return 1;
-}
-
-void flash_init(void)
-{
-	hal_flash_init();
-	uint32_t flash_ID = hal_flash_read_id();
-	flash_id = ((uint8_t*)&flash_ID)[2] | (((uint8_t*)&flash_ID)[1] << 8) | (((uint8_t*)&flash_ID)[0] << 16);
-	hal_flash_quad_mode_enable(1);
-	flash_cache_init(0);
-}
-
-int crc32_memory(uint32_t addr, uint32_t len, uint32_t* result)
-{
-	*result = ln_crc32_signle_cal((uint8_t*)addr, len);
-	return 1;
-}
-
-uint16_t crc16_xmodem(const uint8_t* data, uint32_t len)
-{
-	return crc16_ccitt(data, len);
+	return crc16_ccitt((const char *)data, (int)len);
 }
 
 int read_efuse(void)
 {
-	uint32_t* buf = (uint32_t*)cmd_buf;
-	for(int i = 0; i < 8; ++i)
-	{
-		buf[i] = hal_efuse_read_shadow_reg(i);
+	uint32_t *buf = (uint32_t *)cmd_buf;
+	for (uint32_t i = 0; i < 8u; ++i) {
+		EFUSE_REG(LN882H_EFUSE_RD_TRIG) = 1u;
+		while (EFUSE_REG(LN882H_EFUSE_STATUS) & 1u) { }
+		buf[i] = EFUSE_REG(LN882H_EFUSE_SHADOW + i * 4u);
 	}
-	for(int i = 8; i < 16; ++i)
-	{
-		buf[i] = hal_efuse_read_corrent_reg(i - 8);
+	for (uint32_t i = 8; i < 16u; ++i) {
+		EFUSE_REG(LN882H_EFUSE_RD_TRIG) = 1u;
+		while (EFUSE_REG(LN882H_EFUSE_STATUS) & 1u) { }
+		buf[i] = EFUSE_REG(LN882H_EFUSE_CORRECT + (i - 8u) * 4u);
 	}
 	return 64;
 }
 
 uint8_t get_chip_data(void)
 {
-	WRITE_REG32(cmd_buf, 0xA40B7429); // LN882H
+	WRITE_REG32(cmd_buf, 0xA40B7429); /* LN882H */
 	return 4;
 }
 
-int read_otp(void)
-{
-	flash_cache_disable();
-	hal_flash_security_area_read(0, 0x400, (uint8_t*)&cmd_buf);
-	flash_cache_init(0);
-	return 0x400;
-}
-
-extern int main(void);
-
 void Reset_Handler(void)
 {
-	__asm volatile("cpsid i");
+	__asm volatile ("cpsid i");
 #ifdef __ARM_FP
-	OR_REG32(0xE000ED88, 0xF << 20);
+	OR_REG32(0xE000ED88, 0xFu << 20);
 #endif
 	extern uint8_t __bss_start__[];
 	extern uint8_t __bss_end__[];
-	memset((void*)__bss_start__, 0, (__bss_end__ - __bss_start__));
-	clock_init_t clock_init;
-	memset((void*)(&clock_init), 0, sizeof(clock_init));
-	clock_init.clk_src = CLK_SRC_PLL;
-	clock_init.clk_pclk0_div = CLK_PCLK0_4_DIV;
-	clock_init.clk_hclk_div = CLK_HCLK_NO_DIV;
-	clock_init.clk_pllclk_mul = CLK_PLL_CLK_4_MUL; // can be set higher to overclock.
-	hal_misc_awo_set_r_vtrim(1);
-	hal_misc_awo_set_r_xtal40m_ldo_vbit(3);
-	hal_misc_awo_set_r_xtal40m_cap_bit(0);
-	hal_misc_awo_set_r_xtal40m_ibsel(0);
-	hal_misc_awo_set_ldo18_4_vset(7);
-	hal_misc_awo_set_ldo18_2_vset(7);
-	hal_misc_awo_set_ldo15_1_vset(7);
-	
-	hal_misc_awo_set_o_cpu_sleep_counter_bp(0);
-	hal_misc_awo_set_bod_vth(0x01);
-	
-	hal_clock_init(&clock_init);
+	memset((void *)__bss_start__, 0, (size_t)(__bss_end__ - __bss_start__));
+
+	/* Keep the board's established analog and supply settings. */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_PMU_REG, 3u << 8, 1u << 8); /* R_VTRIM = 1 */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_PMU_REG, 7u << 16, 3u << 16); /* XTAL LDO */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_PMU_REG, 0x7fu << 24, 0u); /* XTAL cap */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_PMU_REG, 3u << 20, 0u); /* XTAL IBSEL */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_VSET, 7u << 9, 7u << 9);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_VSET, 7u << 3, 7u << 3);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_VSET, 7u << 12, 7u << 12);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_SLEEP_CFG_HI, 1u << 15, 0u);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_PMU_REG, 3u << 11, 1u << 11); /* BOD threshold */
+
+	/* Preserve the original PLL x4, HCLK /1, APB0 /4 clock configuration. */
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_CLK_SEL, 1u, 1u);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_SYSPLL_CTRL, 0x1fu, 8u);
+	register_field_write(LN882H_SYSC_CMP_BASE + LN882H_CMP_DIV_PARA, 0x0fu, 3u);
+	register_field_write(LN882H_SYSC_AWO_BASE + LN882H_AWO_DIV_PARA, 0x0fu, 0u);
+	register_field_write(LN882H_SYSC_CMP_BASE + LN882H_CMP_DIV_PARA, 1u << 4, 0u);
+	AWO_REG(LN882H_AWO_DIV_UPDATE) |= 1u;
+	CMP_REG(LN882H_CMP_DIV_UPDATE) |= 1u;
+	CMP_REG(LN882H_CMP_DIV_UPDATE) |= 1u << 5;
+	apb0_clock_hz = 40000000u * 8u / 2u / 4u;
 	main();
 }
 
 void Default_Handler(void)
 {
-	while(1);
+	while (1) { }
 }
-
 const void* __Vectors[240] __attribute__((section(".vectors"))) = {
 	(void*)(&__StackTop),                     /* (0x00)Top of Stack                   */
 	Reset_Handler,                            /* (0x04)IRQ -15  Reset Handler         */
