@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define PLATFORM_SUPPORTS_OTP
+
 /* LN882H register blocks used by the flasher stub. */
 #define LN882H_SYSC_CMP_BASE  0x40000000u
 #define LN882H_EFUSE_BASE     0x40001800u
@@ -38,12 +40,43 @@
 #define LN882H_EFUSE_SHADOW   0x20u
 #define LN882H_EFUSE_CORRECT  0x40u
 
-#define LN882H_REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
-
 #define LN882H_UART_ISR_TXE (1u << 7)
 #define LN882H_UART_ISR_RXNE (1u << 5)
 #define LN882H_UART0_TX_FUNC 2u
 #define LN882H_UART0_RX_FUNC 3u
+
+#define REG32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+
+#define AWO_REG(offset) REG32(LN882H_SYSC_AWO_BASE + (offset))
+#define CMP_REG(offset) REG32(LN882H_SYSC_CMP_BASE + (offset))
+#define UART_REG(offset) REG32(LN882H_UART0_BASE + (offset))
+#define EFUSE_REG(offset) REG32(LN882H_EFUSE_BASE + (offset))
+
+static inline void register_field_write(uint32_t address, uint32_t mask, uint32_t value)
+{
+	uint32_t reg = REG32(address);
+	REG32(address) = (reg & ~mask) | (value & mask);
+}
+
+static inline void gpioa_direction_input(uint32_t pin)
+{
+	REG32(LN882H_GPIOA_BASE + LN882H_GPIOA_DDR) &= ~pin;
+}
+
+static inline void gpioa_select_uart(uint32_t pin, uint32_t function)
+{
+	uint32_t shift = (pin == (1u << 2)) ? 16u : 24u;
+	uint32_t mask = 0x3fu << shift;
+	uint32_t mux = CMP_REG(LN882H_CMP_FUNC_ISEL0);
+
+	CMP_REG(LN882H_CMP_FUNC_ISEL0) = (mux & ~mask) | ((function & 0x3fu) << shift);
+}
+
+static inline void gpioa_enable_uart_pin(uint32_t pin)
+{
+	gpioa_direction_input(pin);
+	CMP_REG(LN882H_CMP_FUNC_EN) |= pin;
+}
 
 extern uint8_t __StackTop[];
 

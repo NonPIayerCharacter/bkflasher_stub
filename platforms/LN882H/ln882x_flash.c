@@ -1,28 +1,5 @@
-#include "hal_generic.h"
+#include "../hal_generic.h"
 #include "ln882x_flash_hal.h"
-
-enum
-{
-	FLASH_WRITE_STATUS = 0x01,
-	FLASH_PROGRAM = 0x02,
-	FLASH_STATUS1 = 0x05,
-	FLASH_WREN = 0x06,
-	FLASH_ERASE_SECTOR = 0x20,
-	FLASH_STATUS2 = 0x35,
-	FLASH_READ_SECURITY = 0x48,
-	FLASH_VOLATILE_WREN = 0x50,
-	FLASH_ERASE_BLOCK32 = 0x52,
-	FLASH_ERASE_CHIP = 0x60,
-	FLASH_QUAD_READ = 0x6b,
-	FLASH_JEDEC = 0x9f,
-
-	FLASH_BLOCK32_SIZE = 0x8000,
-	FLASH_OTP_SIZE = 0x400,
-	FLASH_STATUS_BUSY = 1,
-	FLASH_STATUS1_UNPROTECTED = 0x03,
-	FLASH_STATUS2_CMP = 1u << 6,
-	FLASH_STATUS2_QE = 1u << 1
-};
 
 static void cache_disable(void)
 {
@@ -42,19 +19,19 @@ static void cache_enable(void)
 	LN_SSI_SAMPLE = 1;
 	LN_SSI_CTRL0 = LN_SSI_QUAD | LN_SSI_FRAME_32 | LN_SSI_RX_ONLY;
 	LN_SSI_CTRL1 = 7; // Eight words per cache line.
-	LN_SSI_SPI_CONTROL = (8u << 11) | (2u << 8) | (6u << 2);
+	LN_SSI_SPI_CONTROL = (8 << 11) | (2 << 8) | (6 << 2);
 	LN_SSI_INT_MASK = 0;
 	LN_SSI_SELECT = 1;
 	LN_SSI_ENABLE = 1;
 
 	LN_CACHE_FLASH = 0;
 	LN_CACHE_DATA = LN_SSI_DATA_ADDR;
-	LN_CACHE_COMMAND = (2u << 16) | FLASH_QUAD_READ;
+	LN_CACHE_COMMAND = (2 << 16) | FLASH_QUAD_READ;
 	LN_CACHE_CONTROL |= 1;
 	LN_CACHE_FLUSH_ALL |= 1;
 	LN_CACHE_FLUSH |= 1;
 	LN_FLASH_MAP |= 1;
-	while(LN_CACHE_FLUSH & 1u) {}
+	while(LN_CACHE_FLUSH & 1) {}
 }
 
 static void spi_end(void)
@@ -94,27 +71,6 @@ static void spi_read(const uint8_t* command, uint32_t command_len, uint8_t* data
 	spi_end();
 }
 
-#if PLATFORM_LN8825
-static void spi_write_dma(const uint8_t* data, uint32_t len)
-{
-	// DMA channel 0, hardware handshake to SSI TX, 8-bit bursts of eight.
-	LN_DMA_CFG_LOW = 2u << 5;
-	LN_DMA_CFG_HIGH = (1u << 11) | (1u << 2);
-	LN_DMA_CTRL_LOW = (1u << 20) | (2u << 14) | (2u << 11) | (2u << 7);
-	LN_DMA_MASK_BLOCK = 0x707; // Preserve the controller's existing block-status setup.
-	LN_SSI_DMA_TX = 8;
-	LN_SSI_DMA = 2;
-	LN_SSI_SELECT = 1;
-	LN_DMA_SRC = (uintptr_t)data;
-	LN_DMA_DST = LN_SSI_DATA_ADDR;
-	LN_DMA_COUNT = len;
-	LN_DMA_CHANNEL = 0x101; // Enable channel 0 with its write-enable bit.
-	while((LN_DMA_BLOCK & 1u) == 0) {}
-	LN_DMA_CLEAR_BLOCK = 1;
-	LN_SSI_DMA = 0;
-}
-#endif
-
 static void spi_write(const uint8_t* data, uint32_t len)
 {
 #if PLATFORM_LN882H
@@ -123,26 +79,12 @@ static void spi_write(const uint8_t* data, uint32_t len)
 	LN_SSI_SELECT = 0;
 	LN_SSI_CTRL0 = LN_SSI_FRAME_8 | LN_SSI_TX_ONLY;
 	LN_SSI_ENABLE = 1;
-
-#if PLATFORM_LN8825
-	// Longer transfers are DMA-fed to prevent a gap within page programming.
-	if(len > 16u)
-	{
-		spi_write_dma(data, len);
-	}
-	else
-	{
-		while(len--) LN_SSI_DATA = *data++;
-		LN_SSI_SELECT = 1;
-	}
-#else
 	LN_SSI_SELECT = 1;
 	while(len--)
 	{
 		while((LN_SSI_STATUS & LN_SSI_TX_ROOM) == 0) {}
 		LN_SSI_DATA = *data++;
 	}
-#endif
 	spi_end();
 }
 
@@ -175,7 +117,8 @@ static void flash_enable_quad(void)
 {
 	uint8_t sr1 = flash_status(FLASH_STATUS1);
 	uint8_t sr2 = flash_status(FLASH_STATUS2);
-	const uint8_t status[] = {
+	const uint8_t status[] =
+	{
 		FLASH_WRITE_STATUS,
 		sr1 & FLASH_STATUS1_UNPROTECTED,
 		(sr2 & ~FLASH_STATUS2_CMP) | FLASH_STATUS2_QE
@@ -189,12 +132,11 @@ static void flash_enable_quad(void)
 	flash_wait_ready();
 }
 
-#if PLATFORM_LN882H
 static void flash_prepare_th25q16hb(void)
 {
 	/* The TH25Q16HB requires its existing power-on initialization sequence. */
-	const uint8_t enter[] = {0xfa, 0x01, 0x20, 0x0d, 0x03};
-	const uint8_t query[] = {FLASH_READ_SECURITY, 0, 0x05, 0x0d, 0};
+	const uint8_t enter[] = { 0xfa, 0x01, 0x20, 0x0d, 0x03 };
+	const uint8_t query[] = { FLASH_READ_SECURITY, 0, 0x05, 0x0d, 0 };
 	spi_command(0x33);
 	spi_command(0xcc);
 	spi_command(0xaa);
@@ -204,9 +146,9 @@ static void flash_prepare_th25q16hb(void)
 	spi_read(query, sizeof(query), &state, 1);
 	if((state & 0x7f) != 0x7c)
 	{
-		const uint8_t program[] = {0x42, 0, 0x01, 0xfe, 0, 0};
-		const uint8_t config_04[] = {0xfa, 0x03, 0x04, 0, 0xfc, 0xfa, 0, 0};
-		const uint8_t config_02[] = {0xfa, 0x03, 0x02, 0, 0x79, 0xf3, 0, 0};
+		const uint8_t program[] = { 0x42, 0, 0x01, 0xfe, 0, 0 };
+		const uint8_t config_04[] = { 0xfa, 0x03, 0x04, 0, 0xfc, 0xfa, 0, 0 };
+		const uint8_t config_02[] = { 0xfa, 0x03, 0x02, 0, 0x79, 0xf3, 0, 0 };
 		spi_command(FLASH_WREN);
 		spi_write(program, sizeof(program));
 		flash_wait_ready();
@@ -216,7 +158,6 @@ static void flash_prepare_th25q16hb(void)
 	spi_command(0x55);
 	spi_command(0x88);
 }
-#endif
 
 void flash_init(void)
 {
@@ -232,22 +173,19 @@ void flash_init(void)
 
 #if PLATFORM_LN882H
 	LN_SSI_DIVIDER = 2;
-	if(flash_read_id() == 0xeb6015u) flash_prepare_th25q16hb();
-	uint32_t id = flash_read_id();
-	flash_enable_quad();
 #else
 	LN_SSI_DIVIDER = 4;
-	LN_DMA_ENABLE |= 1;
-	flash_enable_quad();
-	uint32_t id = flash_read_id();
 #endif
+	uint32_t id = flash_read_id();
+	if(id == 0xeb6015u) flash_prepare_th25q16hb();
+	flash_enable_quad();
 	flash_id = (id >> 16) | (id & 0xff00u) | ((id & 0xffu) << 16);
 	cache_enable();
 }
 
 void flash_program_page(uint32_t off, const uint8_t* data)
 {
-	uint8_t packet[4 + FLASH_PAGE_SIZE] = {FLASH_PROGRAM, off >> 16, off >> 8, off};
+	uint8_t packet[4 + FLASH_PAGE_SIZE] = { FLASH_PROGRAM, off >> 16, off >> 8, off };
 	memcpy(packet + 4, data, FLASH_PAGE_SIZE);
 	cache_disable();
 	spi_command(FLASH_WREN);
@@ -268,7 +206,7 @@ int flash_erase_range(uint32_t off, uint32_t len)
 	{
 		bool block = first_block == 0 && len >= FLASH_BLOCK32_SIZE;
 		uint32_t step = block ? FLASH_BLOCK32_SIZE : FLASH_SECTOR_SIZE;
-		const uint8_t command[] = {block ? FLASH_ERASE_BLOCK32 : FLASH_ERASE_SECTOR, off >> 16, off >> 8, off};
+		const uint8_t command[] = { block ? FLASH_ERASE_BLOCK32 : FLASH_ERASE_SECTOR, off >> 16, off >> 8, off };
 		spi_command(FLASH_WREN);
 		spi_write(command, sizeof(command));
 		flash_wait_ready();
@@ -291,33 +229,50 @@ int flash_erase_chip(void)
 	return 1;
 }
 
-int read_otp(void)
+uint32_t hal_read_otp(uint32_t otp_block_size, uint32_t otp_block_count, uint32_t otp_interval, uint32_t otp_start_addr, uint32_t otp_mode)
 {
-	uint32_t base = 0;
+	uint32_t out_offset = 0;
 	cache_disable();
-#if PLATFORM_LN882H
-	// These parts map the first security bank at 0x1000.
-	switch(flash_read_id())
+	for(uint32_t blk = 0; blk < otp_block_count; ++blk)
 	{
-		case 0xcd7115u:
-		case 0x5e4015u:
-		case 0xcd6016u:
-			base = 0x1000;
-			break;
-		default:
-			break;
-	}
-	const uint32_t chunk_size = 256;
-#else
-	// Keep each LN8825 security read within its sixteen-byte RX FIFO.
-	const uint32_t chunk_size = 16;
-#endif
-	for(uint32_t i = 0; i < FLASH_OTP_SIZE; i += chunk_size)
-	{
-		uint32_t off = base + i;
-		const uint8_t command[] = {FLASH_READ_SECURITY, off >> 16, off >> 8, off, 0};
-		spi_read(command, sizeof(command), cmd_buf + i, chunk_size);
+		uint32_t addr = otp_start_addr + blk * otp_interval;
+		uint32_t remain = otp_block_size;
+
+		while(remain > 0)
+		{
+			uint32_t len = remain > 16 ? 16 : remain;
+			const uint8_t command[] = { otp_mode ? 0x0B : FLASH_READ_SECURITY, addr >> 16, addr >> 8, addr, 0 };
+			spi_read(command, sizeof(command), cmd_buf + out_offset, len);
+			addr += len;
+			out_offset += len;
+			remain -= len;
+		}
 	}
 	cache_enable();
-	return FLASH_OTP_SIZE;
+	return out_offset;
+}
+
+void hal_spi_cmd(uint8_t cmd)
+{
+	cache_disable();
+	spi_command(cmd);
+	cache_enable();
+}
+
+void stub_flash_read(void* dest, uint32_t off, size_t len)
+{
+	uint32_t addr = off;
+	uint32_t remain = len;
+	uint32_t out_offset = 0;
+	cache_disable();
+	while(remain > 0)
+	{
+		uint32_t slen = remain > 16 ? 16 : remain;
+		uint8_t command[] = { 0x0B, addr >> 16, addr >> 8, addr, 0 };
+		spi_read(command, sizeof(command), dest + out_offset, slen);
+		addr += slen;
+		out_offset += slen;
+		remain -= slen;
+	}
+	cache_enable();
 }

@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define PLATFORM_SUPPORTS_OTP
+
 #define LN8825_SYS_AWO_BASE 0x40100000u
 #define LN8825_SYS_CMP_BASE 0x40000000u
 #define LN8825_EFUSE_BASE   0x40001800u
@@ -30,11 +32,10 @@
 #define LN8825_EFUSE_STATUS 0x01cu
 #define LN8825_EFUSE_SHADOW 0x020u
 #define LN8825_EFUSE_CORRECT 0x040u
-#define LN8825_REG32(addr)  (*(volatile uint32_t *)(uintptr_t)(addr))
-#define LN8825_AWO_REG(off) LN8825_REG32(LN8825_SYS_AWO_BASE + (off))
-#define LN8825_CMP_REG(off) LN8825_REG32(LN8825_SYS_CMP_BASE + (off))
-#define LN8825_EFUSE_REG(off) LN8825_REG32(LN8825_EFUSE_BASE + (off))
-#define LN8825_UART_REG(off) LN8825_REG32(LN8825_UART0_BASE + (off))
+#define LN8825_AWO_REG(off) REG32(LN8825_SYS_AWO_BASE + (off))
+#define LN8825_CMP_REG(off) REG32(LN8825_SYS_CMP_BASE + (off))
+#define LN8825_EFUSE_REG(off) REG32(LN8825_EFUSE_BASE + (off))
+#define LN8825_UART_REG(off) REG32(LN8825_UART0_BASE + (off))
 
 #define SOURCE_CLOCK 160000000u
 #define AHBUS_CLOCK 160000000u
