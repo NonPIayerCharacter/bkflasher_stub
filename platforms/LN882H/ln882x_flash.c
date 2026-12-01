@@ -1,0 +1,278 @@
+#include "../hal_generic.h"
+#include "ln882x_flash_hal.h"
+
+static void cache_disable(void)
+{
+	while(LN_CACHE_CONTROL & LN_CACHE_FILLING) {}
+	LN_CACHE_CONTROL &= ~1u;
+	LN_SSI_ENABLE = 0;
+}
+
+static void cache_enable(void)
+{
+	LN_SSI_ENABLE = 0;
+#if PLATFORM_LN882H
+	LN_SSI_DIVIDER = 2;
+#else
+	LN_SSI_DIVIDER = 4;
+#endif
+	LN_SSI_SAMPLE = 1;
+	LN_SSI_CTRL0 = LN_SSI_QUAD | LN_SSI_FRAME_32 | LN_SSI_RX_ONLY;
+	LN_SSI_CTRL1 = 7; // Eight words per cache line.
+	LN_SSI_SPI_CONTROL = (8 << 11) | (2 << 8) | (6 << 2);
+	LN_SSI_INT_MASK = 0;
+	LN_SSI_SELECT = 1;
+	LN_SSI_ENABLE = 1;
+
+	LN_CACHE_FLASH = 0;
+	LN_CACHE_DATA = LN_SSI_DATA_ADDR;
+	LN_CACHE_COMMAND = (2 << 16) | FLASH_QUAD_READ;
+	LN_CACHE_CONTROL |= 1;
+	LN_CACHE_FLUSH_ALL |= 1;
+	LN_CACHE_FLUSH |= 1;
+	LN_FLASH_MAP |= 1;
+	while(LN_CACHE_FLUSH & 1) {}
+}
+
+static void spi_end(void)
+{
+	while((LN_SSI_STATUS & LN_SSI_TX_EMPTY) == 0) {}
+	while(LN_SSI_STATUS & LN_SSI_BUSY) {}
+	LN_SSI_ENABLE = 0;
+#if PLATFORM_LN882H
+	LN_SSI_DIVIDER = 4;
+#endif
+}
+
+static void spi_read(const uint8_t* command, uint32_t command_len, uint8_t* data, uint32_t len)
+{
+#if PLATFORM_LN882H
+	LN_SSI_DIVIDER = 16;
+#endif
+	LN_SSI_SELECT = 0;
+	LN_SSI_CTRL0 = LN_SSI_FRAME_8 | LN_SSI_EEPROM_READ;
+	LN_SSI_CTRL1 = len - 1;
+#if PLATFORM_LN882H
+	LN_SSI_SELECT = 1;
+#endif
+	LN_SSI_ENABLE = 1;
+
+	while(command_len--) LN_SSI_DATA = *command++;
+#if PLATFORM_LN8825
+	// Queue the command before selecting flash on LN8825.
+	LN_SSI_SELECT = 1;
+#endif
+	while((LN_SSI_STATUS & LN_SSI_TX_EMPTY) == 0) {}
+	while(len--)
+	{
+		while((LN_SSI_STATUS & LN_SSI_RX_READY) == 0) {}
+		*data++ = (uint8_t)LN_SSI_DATA;
+	}
+	spi_end();
+}
+
+static void spi_write(const uint8_t* data, uint32_t len)
+{
+#if PLATFORM_LN882H
+	LN_SSI_DIVIDER = 16;
+#endif
+	LN_SSI_SELECT = 0;
+	LN_SSI_CTRL0 = LN_SSI_FRAME_8 | LN_SSI_TX_ONLY;
+	LN_SSI_ENABLE = 1;
+	LN_SSI_SELECT = 1;
+	while(len--)
+	{
+		while((LN_SSI_STATUS & LN_SSI_TX_ROOM) == 0) {}
+		LN_SSI_DATA = *data++;
+	}
+	spi_end();
+}
+
+static void spi_command(uint8_t opcode)
+{
+	spi_write(&opcode, 1);
+}
+
+static uint8_t flash_status(uint8_t opcode)
+{
+	uint8_t value;
+	spi_read(&opcode, 1, &value, 1);
+	return value;
+}
+
+static void flash_wait_ready(void)
+{
+	while(flash_status(FLASH_STATUS1) & FLASH_STATUS_BUSY) {}
+}
+
+static uint32_t flash_read_id(void)
+{
+	const uint8_t opcode = FLASH_JEDEC;
+	uint8_t id[3];
+	spi_read(&opcode, 1, id, sizeof(id));
+	return ((uint32_t)id[0] << 16) | ((uint32_t)id[1] << 8) | id[2];
+}
+
+static void flash_enable_quad(void)
+{
+	uint8_t sr1 = flash_status(FLASH_STATUS1);
+	uint8_t sr2 = flash_status(FLASH_STATUS2);
+	const uint8_t status[] =
+	{
+		FLASH_WRITE_STATUS,
+		sr1 & FLASH_STATUS1_UNPROTECTED,
+		(sr2 & ~FLASH_STATUS2_CMP) | FLASH_STATUS2_QE
+	};
+#if PLATFORM_LN882H
+	spi_command(FLASH_VOLATILE_WREN);
+#else
+	spi_command(FLASH_WREN);
+#endif
+	spi_write(status, sizeof(status));
+	flash_wait_ready();
+}
+
+static void flash_prepare_th25q16hb(void)
+{
+	/* The TH25Q16HB requires its existing power-on initialization sequence. */
+	const uint8_t enter[] = { 0xfa, 0x01, 0x20, 0x0d, 0x03 };
+	const uint8_t query[] = { FLASH_READ_SECURITY, 0, 0x05, 0x0d, 0 };
+	spi_command(0x33);
+	spi_command(0xcc);
+	spi_command(0xaa);
+	spi_write(enter, sizeof(enter));
+
+	uint8_t state;
+	spi_read(query, sizeof(query), &state, 1);
+	if((state & 0x7f) != 0x7c)
+	{
+		const uint8_t program[] = { 0x42, 0, 0x01, 0xfe, 0, 0 };
+		const uint8_t config_04[] = { 0xfa, 0x03, 0x04, 0, 0xfc, 0xfa, 0, 0 };
+		const uint8_t config_02[] = { 0xfa, 0x03, 0x02, 0, 0x79, 0xf3, 0, 0 };
+		spi_command(FLASH_WREN);
+		spi_write(program, sizeof(program));
+		flash_wait_ready();
+		spi_write(config_04, sizeof(config_04));
+		spi_write(config_02, sizeof(config_02));
+	}
+	spi_command(0x55);
+	spi_command(0x88);
+}
+
+void flash_init(void)
+{
+#if PLATFORM_LN8825
+	// Select a pull-down and clear the pull-up on the flash clock pad.
+	LN_GPIO_PULLUP &= ~(1u << 16);
+	LN_GPIO_PULLDOWN |= 1u << 16;
+#endif
+	LN_FLASH_PADS |= 1u << 5;
+	LN_SSI_SAMPLE = 1;
+	LN_SSI_ENABLE = 0;
+	LN_SSI_INT_MASK = 0;
+
+#if PLATFORM_LN882H
+	LN_SSI_DIVIDER = 2;
+#else
+	LN_SSI_DIVIDER = 4;
+#endif
+	uint32_t id = flash_read_id();
+	if(id == 0xeb6015u) flash_prepare_th25q16hb();
+	flash_enable_quad();
+	flash_id = (id >> 16) | (id & 0xff00u) | ((id & 0xffu) << 16);
+	cache_enable();
+}
+
+void flash_program_page(uint32_t off, const uint8_t* data)
+{
+	uint8_t packet[4 + FLASH_PAGE_SIZE] = { FLASH_PROGRAM, off >> 16, off >> 8, off };
+	memcpy(packet + 4, data, FLASH_PAGE_SIZE);
+	cache_disable();
+	spi_command(FLASH_WREN);
+	spi_write(packet, sizeof(packet));
+	flash_wait_ready();
+	cache_enable();
+}
+
+int flash_erase_range(uint32_t off, uint32_t len)
+{
+	if(off % FLASH_SECTOR_SIZE)
+		return 0;
+
+	cache_disable();
+	// Retain sector erases up to the first block boundary, then use aligned blocks.
+	uint32_t first_block = FLASH_BLOCK32_SIZE - (off % FLASH_BLOCK32_SIZE);
+	while(len)
+	{
+		bool block = first_block == 0 && len >= FLASH_BLOCK32_SIZE;
+		uint32_t step = block ? FLASH_BLOCK32_SIZE : FLASH_SECTOR_SIZE;
+		const uint8_t command[] = { block ? FLASH_ERASE_BLOCK32 : FLASH_ERASE_SECTOR, off >> 16, off >> 8, off };
+		spi_command(FLASH_WREN);
+		spi_write(command, sizeof(command));
+		flash_wait_ready();
+		off += step;
+		// The host can submit a short final sector. The NOR erases the whole sector.
+		len -= MIN(step, len);
+		if(first_block) first_block -= step;
+	}
+	cache_enable();
+	return 1;
+}
+
+int flash_erase_chip(void)
+{
+	cache_disable();
+	spi_command(FLASH_WREN);
+	spi_command(FLASH_ERASE_CHIP);
+	flash_wait_ready();
+	cache_enable();
+	return 1;
+}
+
+uint32_t hal_read_otp(uint32_t otp_block_size, uint32_t otp_block_count, uint32_t otp_interval, uint32_t otp_start_addr, uint32_t otp_mode)
+{
+	uint32_t out_offset = 0;
+	cache_disable();
+	for(uint32_t blk = 0; blk < otp_block_count; ++blk)
+	{
+		uint32_t addr = otp_start_addr + blk * otp_interval;
+		uint32_t remain = otp_block_size;
+
+		while(remain > 0)
+		{
+			uint32_t len = remain > 16 ? 16 : remain;
+			const uint8_t command[] = { otp_mode ? 0x0B : FLASH_READ_SECURITY, addr >> 16, addr >> 8, addr, 0 };
+			spi_read(command, sizeof(command), cmd_buf + out_offset, len);
+			addr += len;
+			out_offset += len;
+			remain -= len;
+		}
+	}
+	cache_enable();
+	return out_offset;
+}
+
+void hal_spi_cmd(uint8_t cmd)
+{
+	cache_disable();
+	spi_command(cmd);
+	cache_enable();
+}
+
+void stub_flash_read(void* dest, uint32_t off, size_t len)
+{
+	uint32_t addr = off;
+	uint32_t remain = len;
+	uint32_t out_offset = 0;
+	cache_disable();
+	while(remain > 0)
+	{
+		uint32_t slen = remain > 16 ? 16 : remain;
+		uint8_t command[] = { 0x0B, addr >> 16, addr >> 8, addr, 0 };
+		spi_read(command, sizeof(command), dest + out_offset, slen);
+		addr += slen;
+		out_offset += slen;
+		remain -= slen;
+	}
+	cache_enable();
+}

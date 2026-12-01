@@ -1,0 +1,62 @@
+#ifndef LN882X_FLASH_HAL_H
+#define LN882X_FLASH_HAL_H
+
+/* DesignWare SSI controller shared by both LN parts. */
+#define LN_SSI_CTRL0       REG32(0x40200000u)
+#define LN_SSI_CTRL1       REG32(0x40200004u)
+#define LN_SSI_ENABLE      REG32(0x40200008u)
+#define LN_SSI_SELECT      REG32(0x40200010u)
+#define LN_SSI_DIVIDER     REG32(0x40200014u)
+#define LN_SSI_STATUS      REG32(0x40200028u)
+#define LN_SSI_INT_MASK    REG32(0x4020002cu)
+#define LN_SSI_DATA_ADDR   0x40200060u
+#define LN_SSI_DATA        REG32(LN_SSI_DATA_ADDR)
+#define LN_SSI_SAMPLE      REG32(0x402000f0u)
+#define LN_SSI_SPI_CONTROL REG32(0x402000f4u)
+
+#define LN_SSI_BUSY        (1u << 0)
+#define LN_SSI_TX_ROOM     (1u << 1)
+#define LN_SSI_TX_EMPTY    (1u << 2)
+#define LN_SSI_RX_READY    (1u << 3)
+#define LN_SSI_FRAME_8     (7u << 16)
+#define LN_SSI_FRAME_32    (31u << 16)
+#define LN_SSI_TX_ONLY     (1u << 8)
+#define LN_SSI_RX_ONLY     (2u << 8)
+#define LN_SSI_EEPROM_READ (3u << 8)
+#define LN_SSI_QUAD        (2u << 21)
+
+#define LN_CACHE_CONTROL   REG32(0x20200000u)
+#define LN_CACHE_FLASH     REG32(0x20200004u)
+#define LN_CACHE_DATA      REG32(0x20200008u)
+#define LN_CACHE_COMMAND   REG32(0x2020000cu)
+#define LN_CACHE_FLUSH_ALL REG32(0x20200018u)
+#define LN_CACHE_FLUSH     REG32(0x2020001cu)
+#define LN_CACHE_FILLING   (1u << 31)
+
+#define LN_FLASH_PADS      REG32(0x40000018u)
+#define LN_FLASH_MAP       REG32(0x40100034u)
+#if PLATFORM_LN8825
+#define LN_GPIO_PULLUP     REG32(0x40100044u)
+#define LN_GPIO_PULLDOWN   REG32(0x4010004cu)
+#endif
+
+#define FLASH_WRITE_STATUS 0x01
+#define FLASH_PROGRAM 0x02
+#define FLASH_STATUS1 0x05
+#define FLASH_WREN 0x06
+#define FLASH_ERASE_SECTOR 0x20
+#define FLASH_STATUS2 0x35
+#define FLASH_READ_SECURITY 0x48
+#define FLASH_VOLATILE_WREN 0x50
+#define FLASH_ERASE_BLOCK32 0x52
+#define FLASH_ERASE_CHIP 0x60
+#define FLASH_QUAD_READ 0x6b
+#define FLASH_JEDEC 0x9f
+
+#define FLASH_BLOCK32_SIZE 0x8000
+#define FLASH_STATUS_BUSY 1
+#define FLASH_STATUS1_UNPROTECTED 0x03
+#define FLASH_STATUS2_CMP (1 << 6)
+#define FLASH_STATUS2_QE (1 << 1)
+
+#endif

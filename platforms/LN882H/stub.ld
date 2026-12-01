@@ -9,8 +9,7 @@ SECTIONS
 {
 	.text ORIGIN(IRAM) : ALIGN(4)
 	{
-	KEEP(*(.boot_header))
-	. = ALIGN(0x100);
+		KEEP(*(.boot_header))
 		KEEP(*(.vectors))
 		KEEP(*(.Reset_Handler))
 		*(.text*)

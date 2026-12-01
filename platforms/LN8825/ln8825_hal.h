@@ -1,25 +1,57 @@
 #ifndef LN8825_HAL_H
 #define LN8825_HAL_H
 
-#include <stdint.h>
-//#include <stdlib.h>
-//#include <stdio.h>
 #include <stdbool.h>
+#include <stdint.h>
 
-#include "ln88xx.h"
-#include "hal/cache.h"
-#include "hal/hal_efuse.h"
-#include "hal/flash.h"
-#include "hal/hal_gpio.h"
-#include "hal/hal_uart.h"
-#include "hal/hal_syscon.h"
-#include "qspi.h"
-#include "proj_config.h"
+#define PLATFORM_SUPPORTS_OTP
 
-//#define PLATFORM_SUPPORTS_OTP
+#define LN8825_SYS_AWO_BASE 0x40100000u
+#define LN8825_SYS_CMP_BASE 0x40000000u
+#define LN8825_EFUSE_BASE   0x40001800u
+#define LN8825_UART0_BASE   0x40002000u
+#define LN8825_SYSCON_UPDATE 0x000u
+#define LN8825_SYSCON_HCLK_DIV 0x004u
+#define LN8825_SYSCON_SYSCLK_SEL 0x010u
+#define LN8825_SYSCON_PERIPH_RESET 0x014u
+#define LN8825_SYSCON_FUNC_IO_SEL 0x01cu
+#define LN8825_SYSCON_FUNC_IO_MUX 0x030u
+#define LN8825_SYSCON_32K_CAL 0x07cu
+#define LN8825_SYSCON_PCLK0_DIV LN8825_SYSCON_HCLK_DIV
+#define LN8825_SYSCON_PCLK1_DIV LN8825_SYSCON_HCLK_DIV
+#define LN8825_SYSCON_CPU_RESET_MASK 0x034u
+#define LN8825_UART_RBR_THR_DLL 0x000u
+#define LN8825_UART_DLH 0x004u
+#define LN8825_UART_LCR 0x00cu
+#define LN8825_UART_IER_FCR 0x010u
+#define LN8825_UART_LSR 0x014u
+#define LN8825_UART_DLF 0x0c0u
+#define LN8825_UART_STATUS 0x07cu
+#define LN8825_UART_STATUS_BUSY 0x01u
+#define LN8825_EFUSE_READ_CTRL 0x018u
+#define LN8825_EFUSE_STATUS 0x01cu
+#define LN8825_EFUSE_SHADOW 0x020u
+#define LN8825_EFUSE_CORRECT 0x040u
+#define LN8825_AWO_REG(off) REG32(LN8825_SYS_AWO_BASE + (off))
+#define LN8825_CMP_REG(off) REG32(LN8825_SYS_CMP_BASE + (off))
+#define LN8825_EFUSE_REG(off) REG32(LN8825_EFUSE_BASE + (off))
+#define LN8825_UART_REG(off) REG32(LN8825_UART0_BASE + (off))
 
-#define FLASH_BASE CACHE_FLASH_BASE
-#undef FLASH_PAGE_SIZE
+#define SOURCE_CLOCK 160000000u
+#define AHBUS_CLOCK 160000000u
+#define APBUS0_CLOCK 80000000u
+#define APBUS1_CLOCK 40000000u
+#define FLASH_BASE 0x10000000u
+
+#define LN8825_UART_LSR_DATA_READY (1u << 0)
+#define LN8825_UART_LSR_TX_EMPTY   (1u << 6)
+#define LN8825_UART_LCR_DLAB       (1u << 7)
+#define LN8825_UART_LCR_WORD8      3u
+#define LN8825_UART_IER_ENABLE     (1u << 4)
+#define LN8825_EFUSE_READ_ENABLE   1u
+#define LN8825_EFUSE_BUSY          (1u << 0)
+
+#define BOOTRAM_BASE 0x1ffe0000u
 
 extern uint8_t __StackTop[];
 

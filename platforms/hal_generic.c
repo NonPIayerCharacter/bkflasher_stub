@@ -266,11 +266,14 @@ int read_otp(void)
 		case 0x174020:
 		case 0x14605e:
 		case 0x15605e:
+		case 0x15405e:
 		case 0x16405e:
 		case 0x1770ef:
 		case 0x1670ef:
 		case 0x1570ef:
 		case 0x1470ef:
+		case 0x1571cd:
+		case 0x1660cd:
 			otp_start_addr = 0x1000;
 			otp_interval = 0x1000;
 			otp_block_size = 256;
