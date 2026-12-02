@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define REG32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+
 /* Register layout for the GD32VW55x. */
 #define FLASH_BASE                   0x08000000u
 #define GD32_FMC_BASE                0x40022000u
@@ -113,5 +115,26 @@
 #define GD32_HAU_CALCULATE           (1u << 8)
 #define GD32_HAU_BUSY                (1u << 3)
 #define GD32_HAU_TIMEOUT             0x10000u
+
+typedef int (*gd32_rom_flash_erase_fn)(uint32_t offset, int len);
+
+static inline void gd32_fmc_unlock(void)
+{
+	if((GD32_FMC_CTL & GD32_FMC_LOCK) != 0)
+	{
+		GD32_FMC_KEY = GD32_FMC_UNLOCK_KEY0;
+		GD32_FMC_KEY = GD32_FMC_UNLOCK_KEY1;
+	}
+}
+
+static inline void gd32_fmc_lock(void)
+{
+	GD32_FMC_CTL |= GD32_FMC_LOCK;
+}
+
+static inline void gd32_fmc_clear_operation_flags(void)
+{
+	GD32_FMC_STAT = GD32_FMC_END | GD32_FMC_WPERR;
+}
 
 #endif
