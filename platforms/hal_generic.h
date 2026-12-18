@@ -34,6 +34,8 @@
 #include "OPL1000A2/opl1000a2_hal.h"
 #elif PLATFORM_MT7697
 #include "MT7697/mt7697_hal.h"
+#elif PLATFORM_XR806
+#include "XR806/xr806_hal.h"
 #endif
 
 #ifdef PLATFORM_NO_XIP
@@ -215,7 +217,7 @@ void boot_from_flash();
 
 static inline uint32_t load_le32(const uint8_t* p)
 {
-	return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
+	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static inline uint16_t load_le16(const uint8_t* p)
