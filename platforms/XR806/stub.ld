@@ -47,7 +47,6 @@ SECTIONS
 }
 SECTIONS
 {
-	HAL_CCM_BusGetAPBSClock = 0xd671;
 	memcpy = 0x21759;
 	memset = 0x217a7;
 	sha256_done = 0x1b7db;
